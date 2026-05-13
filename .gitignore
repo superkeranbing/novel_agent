@@ -1,0 +1,5 @@
+.pycache_tmp/
+__pycache__/
+workspace/
+novel_agent.local.toml
+*.pyc

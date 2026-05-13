@@ -1,0 +1,25 @@
+[model]
+provider = "deepseek"
+name = "deepseek-v4-flash"
+base_url = "https://api.deepseek.com"
+api_key = "replace-with-your-deepseek-key"
+temperature = 0.7
+
+[embedding]
+provider = "huggingface"
+model = "sentence-transformers/all-MiniLM-L6-v2"
+dimension = 384
+
+[milvus]
+uri = "http://localhost:19530"
+token = ""
+
+[rag]
+chunk_size = 900
+chunk_overlap = 150
+outline_history_limit = 3
+outline_retrieval_k = 4
+chapter_retrieval_k = 6
+
+[workspace]
+root = "D:\\code\\novel_agent\\workspace"
