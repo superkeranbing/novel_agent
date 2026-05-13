@@ -27,7 +27,7 @@ class LongTermMemoryManager:
         try:
             from langchain_milvus import Milvus
             from langchain_text_splitters import RecursiveCharacterTextSplitter
-            from pymilvus import MilvusClient, connections
+            from pymilvus import MilvusClient
         except ModuleNotFoundError as exc:
             raise RuntimeError(
                 "缺少 Milvus/RAG 依赖。请安装 `langchain-milvus`、`langchain-text-splitters` 和 `pymilvus`。"
@@ -35,7 +35,6 @@ class LongTermMemoryManager:
 
         self._milvus_cls = Milvus
         self._milvus_client_cls = MilvusClient
-        self._connections = connections
         self._splitter = RecursiveCharacterTextSplitter(
             chunk_size=get_chunk_size(),
             chunk_overlap=get_chunk_overlap(),
@@ -218,9 +217,25 @@ class LongTermMemoryManager:
     ) -> list[Document]:
         if not names:
             return []
-        store = self._vector_store(novel_name, "characters")
-        docs = store.get_by_ids([self._character_id(name) for name in names])
-        return [doc for doc in docs if doc is not None]
+        client = self._client(novel_name)
+        records = client.get(
+            collection_name=self._collection_name(novel_name, "characters"),
+            ids=[self._character_id(name) for name in names],
+            output_fields=["text", "doc_type", "character_name", "aliases", "chapter_sort_key"],
+        )
+        docs: list[Document] = []
+        for record in records:
+            page_content = str(record.get("text", "")).strip()
+            if not page_content:
+                continue
+            metadata = {
+                "doc_type": record.get("doc_type", "character_profile"),
+                "character_name": record.get("character_name", ""),
+                "aliases": record.get("aliases", ""),
+                "chapter_sort_key": record.get("chapter_sort_key", 0),
+            }
+            docs.append(Document(page_content=page_content, metadata=metadata))
+        return docs
 
     def _retrieve_similar_chunks(
         self,
@@ -297,13 +312,21 @@ class LongTermMemoryManager:
     def _vector_store(self, novel_name: str, kind: str) -> object:
         if self.embeddings is None:
             raise RuntimeError("当前长期记忆模块未配置 embedding 模型，无法执行向量检索。")
-        alias = self._connection_alias(novel_name)
-        self._connections.connect(alias=alias, **self._connection_args(novel_name))
+
+        from pymilvus import connections
+
+        conn_args = self._connection_args(novel_name)
+        client = self._milvus_client_cls(**conn_args)
+        alias = client._using
+        try:
+            connections.connect(alias=alias, **conn_args)
+        except Exception:
+            pass
+
         return self._milvus_cls(
             embedding_function=self.embeddings,
             collection_name=self._collection_name(novel_name, kind),
-            connection_args=self._connection_args(novel_name),
-            alias=alias,
+            connection_args=conn_args,
             auto_id=False,
             primary_field="pk",
             text_field="text",
@@ -318,7 +341,3 @@ class LongTermMemoryManager:
     @staticmethod
     def _character_id(name: str) -> str:
         return f"character:{slugify(name)}"
-
-    @staticmethod
-    def _connection_alias(novel_name: str) -> str:
-        return f"conn_{safe_collection_prefix(novel_name)}"

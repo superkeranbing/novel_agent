@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import httpx
 
+from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 
@@ -31,9 +32,9 @@ class NovelChains:
             kwargs["api_key"] = api_key
 
         self.llm = ChatOpenAI(**kwargs)
-        self.retrieval_planner = self.llm.with_structured_output(RetrievalPlan)
-        self.writer_llm = self.llm.with_structured_output(ChapterDraft)
-        self.memory_updater = self.llm.with_structured_output(MemoryUpdate)
+        self.retrieval_plan_parser = PydanticOutputParser(pydantic_object=RetrievalPlan)
+        self.chapter_draft_parser = PydanticOutputParser(pydantic_object=ChapterDraft)
+        self.memory_update_parser = PydanticOutputParser(pydantic_object=MemoryUpdate)
 
     def plan_retrieval(
         self,
@@ -51,6 +52,8 @@ class NovelChains:
                         "请根据当前章节大纲、已有世界观和历史大纲，识别本章涉及的人物，"
                         "并生成适合召回历史章节内容和历史大纲的检索查询。"
                         "不要编造不存在的人名。"
+                        "\n\n请严格按下面的格式要求返回 JSON，不要返回任何额外文字。\n"
+                        "{format_instructions}"
                     ),
                 ),
                 (
@@ -64,13 +67,14 @@ class NovelChains:
                 ),
             ]
         )
-        chain = prompt | self.retrieval_planner
+        chain = prompt | self.llm | self.retrieval_plan_parser
         return chain.invoke(
             {
                 "chapter_id": chapter_id,
                 "outline": outline,
                 "worldview_markdown": worldview_markdown,
                 "prior_outline_history": prior_outline_history or "暂无历史章节大纲。",
+                "format_instructions": self.retrieval_plan_parser.get_format_instructions(),
             }
         )
 
@@ -99,6 +103,8 @@ class NovelChains:
                         "3. 使用小说正文写法，不要写成摘要；"
                         "4. 有场景、动作、心理和对白；"
                         "5. 只输出章节标题和正文。"
+                        "\n\n请严格按下面的格式要求返回 JSON，不要返回任何额外文字。\n"
+                        "{format_instructions}"
                     ),
                 ),
                 (
@@ -116,7 +122,7 @@ class NovelChains:
                 ),
             ]
         )
-        chain = prompt | self.writer_llm
+        chain = prompt | self.llm | self.chapter_draft_parser
         return chain.invoke(
             {
                 "chapter_id": chapter_id,
@@ -127,6 +133,7 @@ class NovelChains:
                 "related_outline_chunks": related_outline_chunks or "暂无相关历史大纲片段。",
                 "related_chapter_chunks": related_chapter_chunks or "暂无相关历史章节片段。",
                 "writing_focus": writing_focus or "保持叙事连贯并推进本章核心事件。",
+                "format_instructions": self.chapter_draft_parser.get_format_instructions(),
             }
         )
 
@@ -151,6 +158,8 @@ class NovelChains:
                         "2. 只更新本章确实带来变化的人物；"
                         "3. 新人物需要给出完整设定；"
                         "4. 不要删掉仍然成立的重要信息。"
+                        "\n\n请严格按下面的格式要求返回 JSON，不要返回任何额外文字。\n"
+                        "{format_instructions}"
                     ),
                 ),
                 (
@@ -165,7 +174,7 @@ class NovelChains:
                 ),
             ]
         )
-        chain = prompt | self.memory_updater
+        chain = prompt | self.llm | self.memory_update_parser
         return chain.invoke(
             {
                 "chapter_id": chapter_id,
@@ -173,5 +182,6 @@ class NovelChains:
                 "chapter_content": chapter_content,
                 "worldview_markdown": worldview_markdown,
                 "known_character_cards": known_character_cards or "暂无已知人物设定。",
+                "format_instructions": self.memory_update_parser.get_format_instructions(),
             }
         )
