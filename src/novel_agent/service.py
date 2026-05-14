@@ -196,13 +196,14 @@ class NovelAgentService:
 
 
 class PlanAndExecuteNovelAgent:
-    def __init__(self, storage: NovelStorage, workflow: NovelAgentService):
+    def __init__(self, storage: NovelStorage, workflow: NovelAgentService, session_id: str = "default"):
         self.storage = storage
         self.workflow = workflow
+        self.session_id = session_id
 
     def handle_user_input(self, user_input: str) -> AgentExecutionResult:
         self.workflow._ensure_full_stack()
-        session = self.storage.load_session_state()
+        session = self.storage.load_session_state(self.session_id)
 
         heuristic_plan = self._heuristic_plan(user_input, session)
         plan = heuristic_plan or self.workflow.chains.plan_user_request(
@@ -212,7 +213,7 @@ class PlanAndExecuteNovelAgent:
         )
 
         updated_session, message = self._execute_plan(plan, user_input, session)
-        self.storage.save_session_state(updated_session)
+        self.storage.save_session_state(updated_session, self.session_id)
         return AgentExecutionResult(message=message, session=updated_session, plan=plan)
 
     def _execute_plan(

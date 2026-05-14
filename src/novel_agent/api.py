@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from novel_agent.config import get_default_model, get_workspace_root
@@ -21,6 +25,7 @@ class ChapterOutlineRequest(BaseModel):
 
 class AgentTextRequest(BaseModel):
     message: str = Field(description="用户输入的自然语言消息")
+    session_id: str = Field(default="default", description="会话 ID，用于多用户状态隔离")
 
 
 def build_init_service() -> NovelAgentService:
@@ -40,16 +45,26 @@ def build_full_service() -> NovelAgentService:
     return NovelAgentService(storage=storage, memory_manager=memory_manager, chains=chains)
 
 
-def build_agent() -> PlanAndExecuteNovelAgent:
+def build_agent(session_id: str = "default") -> PlanAndExecuteNovelAgent:
     service = build_full_service()
-    return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service)
+    return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service, session_id=session_id)
 
 
 app = FastAPI(
     title="Novel Agent API",
-    version="0.2.0",
+    version="0.3.0",
     description="LangChain + Milvus 小说生成 Agent",
 )
+
+# 挂载静态文件（前端页面）
+_static_dir = Path(__file__).resolve().parent.parent.parent / "static"
+if _static_dir.is_dir():
+    app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+
+@app.get("/")
+def root() -> RedirectResponse:
+    return RedirectResponse(url="/static/index.html")
 
 
 @app.get("/health")
@@ -107,7 +122,7 @@ def write_chapter(request: ChapterOutlineRequest) -> dict[str, object]:
 @app.post("/agent/execute")
 def execute_agent(request: AgentTextRequest) -> dict[str, object]:
     try:
-        agent = build_agent()
+        agent = build_agent(session_id=request.session_id)
         result = agent.handle_user_input(request.message)
         return result.model_dump()
     except Exception as exc:

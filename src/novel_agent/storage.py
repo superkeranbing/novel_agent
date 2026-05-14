@@ -162,19 +162,19 @@ class NovelStorage:
         next_index = (max(indices) + 1) if indices else 1
         return f"ch{next_index:03d}"
 
-    def session_state_path(self) -> Path:
-        return self.workspace_root / ".agent_session.json"
+    def session_state_path(self, session_id: str = "default") -> Path:
+        return self.workspace_root / f".agent_session.{session_id}.json"
 
-    def load_session_state(self) -> AgentSessionState:
-        path = self.session_state_path()
+    def load_session_state(self, session_id: str = "default") -> AgentSessionState:
+        path = self.session_state_path(session_id)
         if not path.exists():
             return AgentSessionState()
         data = json.loads(path.read_text(encoding="utf-8"))
         return AgentSessionState.model_validate(data)
 
-    def save_session_state(self, state: AgentSessionState) -> None:
+    def save_session_state(self, state: AgentSessionState, session_id: str = "default") -> None:
         self._write_json(
-            self.session_state_path(),
+            self.session_state_path(session_id),
             state.model_dump(),
         )
 

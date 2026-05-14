@@ -27,9 +27,9 @@ def build_full_service() -> NovelAgentService:
     return NovelAgentService(storage=storage, memory_manager=memory_manager, chains=chains)
 
 
-def build_agent() -> PlanAndExecuteNovelAgent:
+def build_agent(session_id: str = "default") -> PlanAndExecuteNovelAgent:
     service = build_full_service()
-    return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service)
+    return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service, session_id=session_id)
 
 
 def read_outline(args: argparse.Namespace) -> str:
