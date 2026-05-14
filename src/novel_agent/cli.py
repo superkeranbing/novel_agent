@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 from novel_agent.config import get_default_model, get_workspace_root
@@ -61,11 +60,11 @@ def run_chat_loop() -> None:
                 "示例：\n"
                 "- 新建一个小说《我的一生》\n"
                 "- 第一章：主角初到异乡，误入禁地\n"
-                "- 需要\n"
-                "- 不需要\n"
+                "- workspace\\某小说\\outlines\\ch001.txt\n"
+                "- 需要 / 不需要\n"
                 "- 修改第一章内容，强化母子冲突\n"
                 "- 切换到/新建小说《AI的一生》\n"
-                "- 当前状态"
+                "- 当前状态 / 小说列表 / 清空会话"
             )
             continue
 

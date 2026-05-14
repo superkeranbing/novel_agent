@@ -98,6 +98,8 @@ class AgentAction(BaseModel):
         "regenerate_chapter",
         "approve_chapter",
         "revise_chapter",
+        "list_novels",
+        "reset_session",
         "show_status",
         "unknown",
     ] = Field(description="执行动作类型")

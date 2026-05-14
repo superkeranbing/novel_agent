@@ -59,7 +59,7 @@ class NovelChains:
                         "regenerate_chapter、approve_chapter、revise_chapter、show_status、unknown。"
                         "规则："
                         "1. 用户说“新建小说《X》”时，用 create_novel。"
-                        "2. 用户说“切换到《X》”时，用 switch_novel；若同时含有新建意图，可设置 create_if_missing=true。"
+                        "2. 用户说“编辑/切换到《X》”时，用 switch_novel；若同时含有新建意图，可设置 create_if_missing=true。"
                         "3. 用户输入章节大纲、章节要求或大纲文件路径时，优先生成或修改章节。"
                         "4. 如果当前有待确认章节，用户说“需要”“重写”“重新生成”时，用 regenerate_chapter。"
                         "5. 如果当前有待确认章节，用户说“不需要”“不用了”“通过”时，用 approve_chapter。"

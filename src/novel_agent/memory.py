@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from collections import OrderedDict
 from pathlib import Path
 
@@ -118,7 +119,7 @@ class LongTermMemoryManager:
             char_id = self._character_id(character.name)
             previous_ids = manifest["characters"].get(character.name, [])
             if previous_ids:
-                store.delete(ids=previous_ids)
+                self._silence_pymilvus_warnings(lambda: store.delete(ids=previous_ids))
 
             metadata = {
                 "doc_type": "character_profile",
@@ -127,7 +128,9 @@ class LongTermMemoryManager:
                 "chapter_sort_key": 0,
             }
             doc = Document(page_content=character.to_markdown(), metadata=metadata)
-            store.add_documents(documents=[doc], ids=[char_id])
+            self._silence_pymilvus_warnings(
+                lambda: store.add_documents(documents=[doc], ids=[char_id])
+            )
             manifest["characters"][character.name] = [char_id]
             upserted_ids.append(char_id)
 
@@ -189,7 +192,7 @@ class LongTermMemoryManager:
         manifest = self.storage.load_manifest(novel_name)
         previous_ids = manifest[bucket].get(record_key, [])
         if previous_ids:
-            store.delete(ids=previous_ids)
+            self._silence_pymilvus_warnings(lambda: store.delete(ids=previous_ids))
 
         chapter_key = chapter_sort_key(chapter_id)[0]
         chunks = self._splitter.create_documents(
@@ -205,7 +208,7 @@ class LongTermMemoryManager:
         )
         ids = [f"{bucket}:{record_key}:{index:03d}" for index, _ in enumerate(chunks, start=1)]
         if chunks:
-            store.add_documents(documents=chunks, ids=ids)
+            self._silence_pymilvus_warnings(lambda: store.add_documents(documents=chunks, ids=ids))
         manifest[bucket][record_key] = ids
         self.storage.save_manifest(novel_name, manifest)
         return ids
@@ -252,7 +255,9 @@ class LongTermMemoryManager:
             if not query:
                 continue
             try:
-                docs = store.similarity_search(query=query, k=limit)
+                docs = self._silence_pymilvus_warnings(
+                    lambda: store.similarity_search(query=query, k=limit)
+                )
             except Exception:
                 docs = []
             for doc in docs:
@@ -319,20 +324,30 @@ class LongTermMemoryManager:
         client = self._milvus_client_cls(**conn_args)
         alias = client._using
         try:
-            connections.connect(alias=alias, **conn_args)
+            self._silence_pymilvus_warnings(lambda: connections.connect(alias=alias, **conn_args))
         except Exception:
             pass
 
-        return self._milvus_cls(
-            embedding_function=self.embeddings,
-            collection_name=self._collection_name(novel_name, kind),
-            connection_args=conn_args,
-            auto_id=False,
-            primary_field="pk",
-            text_field="text",
-            vector_field="vector",
-            enable_dynamic_field=True,
+        return self._silence_pymilvus_warnings(
+            lambda: self._milvus_cls(
+                embedding_function=self.embeddings,
+                collection_name=self._collection_name(novel_name, kind),
+                connection_args=conn_args,
+                auto_id=False,
+                primary_field="pk",
+                text_field="text",
+                vector_field="vector",
+                enable_dynamic_field=True,
+            )
         )
+
+    @staticmethod
+    def _silence_pymilvus_warnings(func):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*ORM-style PyMilvus API.*")
+            warnings.filterwarnings("ignore", message=".*Collection.indexes.*")
+            warnings.filterwarnings("ignore", message=".*Index.to_dict.*")
+            return func()
 
     @staticmethod
     def _collection_name(novel_name: str, kind: str) -> str:

@@ -10,7 +10,7 @@ from novel_agent.schemas import (
     AgentSessionState,
     PendingChapterReview,
 )
-from novel_agent.storage import NovelStorage, chapter_sort_key
+from novel_agent.storage import NovelStorage
 
 
 class NovelAgentService:
@@ -75,17 +75,14 @@ class NovelAgentService:
 
     def _write_chapter_full_context(self, novel_name: str, chapter_id: str, outline: str) -> dict:
         outline_store_result = self.memory_manager.store_outline(novel_name, chapter_id, outline)
-        worldview_markdown = self._trim_text(
-            self.memory_manager.load_worldview(novel_name),
-            max_chars=2500,
-        )
+        worldview_markdown = self._trim_text(self.memory_manager.load_worldview(novel_name), 2500)
         prior_outline_history = self._trim_text(
             self.memory_manager._format_previous_outlines(novel_name, chapter_id),
-            max_chars=1800,
+            1800,
         )
         retrieval_plan = self.chains.plan_retrieval(
             chapter_id=chapter_id,
-            outline=self._trim_text(outline, max_chars=1800),
+            outline=self._trim_text(outline, 1800),
             worldview_markdown=worldview_markdown,
             prior_outline_history=prior_outline_history,
         )
@@ -97,13 +94,13 @@ class NovelAgentService:
         )
         draft = self.chains.write_chapter(
             chapter_id=chapter_id,
-            outline=self._trim_text(outline, max_chars=1800),
-            worldview_markdown=self._trim_text(retrieved_context.worldview_markdown, max_chars=2500),
-            prior_outline_history=self._trim_text(retrieved_context.prior_outline_history, max_chars=1800),
-            exact_character_cards=self._trim_text(retrieved_context.exact_character_cards, max_chars=2200),
-            related_outline_chunks=self._trim_text(retrieved_context.related_outline_chunks, max_chars=2200),
-            related_chapter_chunks=self._trim_text(retrieved_context.related_chapter_chunks, max_chars=2600),
-            writing_focus=self._trim_text("\n".join(retrieved_context.retrieval_plan.writing_focus), max_chars=800),
+            outline=self._trim_text(outline, 1800),
+            worldview_markdown=self._trim_text(retrieved_context.worldview_markdown, 2500),
+            prior_outline_history=self._trim_text(retrieved_context.prior_outline_history, 1800),
+            exact_character_cards=self._trim_text(retrieved_context.exact_character_cards, 2200),
+            related_outline_chunks=self._trim_text(retrieved_context.related_outline_chunks, 2200),
+            related_chapter_chunks=self._trim_text(retrieved_context.related_chapter_chunks, 2600),
+            writing_focus=self._trim_text("\n".join(retrieved_context.retrieval_plan.writing_focus), 800),
         )
         final_markdown = f"# {draft.title}\n\n{draft.content.strip()}\n"
         chapter_store_result = self.memory_manager.store_chapter(
@@ -113,10 +110,10 @@ class NovelAgentService:
         )
         memory_update = self.chains.update_memories(
             chapter_id=chapter_id,
-            outline=self._trim_text(outline, max_chars=1800),
-            chapter_content=self._trim_text(final_markdown, max_chars=4500),
-            worldview_markdown=self._trim_text(retrieved_context.worldview_markdown, max_chars=2500),
-            known_character_cards=self._trim_text(retrieved_context.exact_character_cards, max_chars=2200),
+            outline=self._trim_text(outline, 1800),
+            chapter_content=self._trim_text(final_markdown, 4500),
+            worldview_markdown=self._trim_text(retrieved_context.worldview_markdown, 2500),
+            known_character_cards=self._trim_text(retrieved_context.exact_character_cards, 2200),
         )
         worldview_path = self.memory_manager.save_worldview(
             novel_name,
@@ -138,17 +135,14 @@ class NovelAgentService:
 
     def _write_chapter_compact_context(self, novel_name: str, chapter_id: str, outline: str) -> dict:
         outline_store_result = self.memory_manager.store_outline(novel_name, chapter_id, outline)
-        worldview_markdown = self._trim_text(
-            self.memory_manager.load_worldview(novel_name),
-            max_chars=1200,
-        )
+        worldview_markdown = self._trim_text(self.memory_manager.load_worldview(novel_name), 1200)
         prior_outline_history = self._trim_text(
             self.memory_manager._format_previous_outlines(novel_name, chapter_id),
-            max_chars=600,
+            600,
         )
         draft = self.chains.write_chapter(
             chapter_id=chapter_id,
-            outline=self._trim_text(outline, max_chars=1200),
+            outline=self._trim_text(outline, 1200),
             worldview_markdown=worldview_markdown,
             prior_outline_history=prior_outline_history,
             exact_character_cards="",
@@ -165,8 +159,8 @@ class NovelAgentService:
         try:
             memory_update = self.chains.update_memories(
                 chapter_id=chapter_id,
-                outline=self._trim_text(outline, max_chars=1200),
-                chapter_content=self._trim_text(final_markdown, max_chars=2200),
+                outline=self._trim_text(outline, 1200),
+                chapter_content=self._trim_text(final_markdown, 2200),
                 worldview_markdown=worldview_markdown,
                 known_character_cards="",
             )
@@ -210,8 +204,8 @@ class PlanAndExecuteNovelAgent:
         self.workflow._ensure_full_stack()
         session = self.storage.load_session_state()
 
-        heuristics = self._heuristic_plan(user_input, session)
-        plan = heuristics or self.workflow.chains.plan_user_request(
+        heuristic_plan = self._heuristic_plan(user_input, session)
+        plan = heuristic_plan or self.workflow.chains.plan_user_request(
             user_input=user_input,
             active_novel=session.active_novel,
             pending_review_summary=self._pending_summary(session),
@@ -219,11 +213,7 @@ class PlanAndExecuteNovelAgent:
 
         updated_session, message = self._execute_plan(plan, user_input, session)
         self.storage.save_session_state(updated_session)
-        return AgentExecutionResult(
-            message=message,
-            session=updated_session,
-            plan=plan,
-        )
+        return AgentExecutionResult(message=message, session=updated_session, plan=plan)
 
     def _execute_plan(
         self,
@@ -255,23 +245,30 @@ class PlanAndExecuteNovelAgent:
             session.pending_review = None
             return session, message
 
+        if kind == "list_novels":
+            novels = self.storage.list_novels()
+            if not novels:
+                return session, "当前还没有任何小说项目。"
+            current = f"（当前：{session.active_novel}）" if session.active_novel else ""
+            return session, "已有小说：\n- " + "\n- ".join(novels) + (f"\n{current}" if current else "")
+
+        if kind == "reset_session":
+            cleared = AgentSessionState()
+            return cleared, "已清空当前会话状态。你可以重新选择或新建小说。"
+
         if kind == "show_status":
             current = session.active_novel or "暂无"
-            pending = (
-                f"{session.pending_review.chapter_id}"
-                if session.pending_review is not None
-                else "无"
-            )
+            pending = session.pending_review.chapter_id if session.pending_review else "无"
             return session, f"当前小说：{current}；待确认章节：{pending}。"
 
         if kind == "approve_chapter":
             pending = self._require_pending_review(session)
             session.pending_review = None
-            return session, f"好的，《{pending.novel_name}》{self._humanize_chapter_id(pending.chapter_id)}已通过。"
+            return session, f"好的，《{pending.novel_name}》{pending.chapter_id}已通过。"
 
         if kind == "regenerate_chapter":
             pending = self._require_pending_review(session)
-            result = self.workflow.write_chapter(
+            self.workflow.write_chapter(
                 novel_name=pending.novel_name,
                 chapter_id=pending.chapter_id,
                 outline=pending.outline,
@@ -279,10 +276,7 @@ class PlanAndExecuteNovelAgent:
             content = self.workflow.read_chapter(pending.novel_name, pending.chapter_id)
             session.active_novel = pending.novel_name
             session.pending_review = pending
-            return (
-                session,
-                f"重新生成成功：\n\n{content}\n\n是否需要重新生成？",
-            )
+            return session, f"重新生成成功：\n\n{content}\n\n是否需要重新生成？"
 
         if kind in {"generate_chapter", "revise_chapter"}:
             novel_name = action.novel_name or session.active_novel
@@ -300,7 +294,7 @@ class PlanAndExecuteNovelAgent:
                 outline_file=action.outline_file,
                 user_input=user_input,
             )
-            result = self.workflow.write_chapter(
+            self.workflow.write_chapter(
                 novel_name=novel_name,
                 chapter_id=chapter_id,
                 outline=outline,
@@ -310,22 +304,19 @@ class PlanAndExecuteNovelAgent:
 
             if kind == "revise_chapter":
                 session.pending_review = None
-                return (
-                    session,
-                    f"重新生成成功：\n\n{content}",
-                )
+                return session, f"重新生成成功：\n\n{content}"
 
             session.pending_review = PendingChapterReview(
                 novel_name=novel_name,
                 chapter_id=chapter_id,
                 outline=outline,
             )
-            return (
-                session,
-                f"小说《{novel_name}》{self._humanize_chapter_id(chapter_id)}生成成功：\n\n{content}\n\n是否需要重新生成？",
-            )
+            return session, f"小说《{novel_name}》{chapter_id}生成成功：\n\n{content}\n\n是否需要重新生成？"
 
-        return session, "我还没能理解这条指令。你可以直接说：新建小说、切换小说、输入章节大纲、需要重生成、或通过当前章节。"
+        return (
+            session,
+            "我还没能理解这条指令。你可以直接说：新建小说、切换小说、列出小说、输入章节大纲、需要重生成、通过当前章节，或清空会话。",
+        )
 
     def _heuristic_plan(self, user_input: str, session: AgentSessionState) -> AgentPlan | None:
         text = user_input.strip()
@@ -341,11 +332,25 @@ class PlanAndExecuteNovelAgent:
         chapter_id = self._extract_chapter_id(text)
         outline_file = self._extract_outline_file(text)
 
-        if re.search(r"(当前|状态|现在写到哪|status)", text, flags=re.IGNORECASE):
+        if normalized in {"当前状态", "状态", "status", "现在写到哪"}:
             return AgentPlan(
                 rationale="用户查询当前状态",
                 steps=["读取当前会话状态"],
                 action={"kind": "show_status"},
+            )
+
+        if normalized in {"列出小说", "小说列表", "有哪些小说", "listnovels"}:
+            return AgentPlan(
+                rationale="用户查询已有小说列表",
+                steps=["列出工作区小说项目"],
+                action={"kind": "list_novels"},
+            )
+
+        if normalized in {"清空会话", "重置会话", "resetsession", "清空状态"}:
+            return AgentPlan(
+                rationale="用户要求清空会话状态",
+                steps=["重置当前小说与待确认章节"],
+                action={"kind": "reset_session"},
             )
 
         if re.search(r"(新建|创建).*(小说|作品)", text) and quoted_novel:
@@ -355,7 +360,7 @@ class PlanAndExecuteNovelAgent:
                 action={"kind": "create_novel", "novel_name": quoted_novel},
             )
 
-        if re.search(r"(切换到|切换至|改写|继续写).*(小说|作品)?", text) and quoted_novel:
+        if re.search(r"(切换到|切换至|继续写|打开).*(小说|作品)?", text) and quoted_novel:
             create_if_missing = bool(re.search(r"新建", text))
             return AgentPlan(
                 rationale="用户要求切换小说",
@@ -377,7 +382,7 @@ class PlanAndExecuteNovelAgent:
             "重新来",
         }:
             return AgentPlan(
-                rationale="用户对待确认章节要求重生成",
+                rationale="用户要求重生成待确认章节",
                 steps=["使用原大纲重写当前章节"],
                 action={"kind": "regenerate_chapter"},
             )
@@ -413,7 +418,7 @@ class PlanAndExecuteNovelAgent:
                 },
             )
 
-        if outline_file or chapter_id or "大纲" in text or re.search(r"第[一二三四五六七八九十百零\d]+章", text):
+        if outline_file or chapter_id or "大纲" in text or re.search(r"第[一二三四五六七八九十百零〇两\d]+章", text):
             outline = None if outline_file else text
             return AgentPlan(
                 rationale="用户提供了章节写作输入",
@@ -431,16 +436,36 @@ class PlanAndExecuteNovelAgent:
 
     def _resolve_outline(self, action_outline: str | None, outline_file: str | None, user_input: str) -> str:
         if outline_file:
-            path = Path(outline_file)
-            if not path.is_absolute():
-                path = Path.cwd() / path
-            return path.read_text(encoding="utf-8")
+            return self._read_outline_file(outline_file)
         if action_outline and action_outline.strip():
             return action_outline.strip()
         cleaned = user_input.strip()
         if cleaned:
             return cleaned
         raise ValueError("未能解析章节大纲，请直接提供大纲文本或大纲文件路径。")
+
+    def _read_outline_file(self, raw_path: str) -> str:
+        for path in self._candidate_paths(raw_path):
+            if path.exists() and path.is_file():
+                return path.read_text(encoding="utf-8")
+        raise FileNotFoundError(f"未找到大纲文件：{raw_path}")
+
+    def _candidate_paths(self, raw_path: str) -> list[Path]:
+        normalized = raw_path.strip().strip("\"'")
+        path = Path(normalized)
+        candidates = [
+            path,
+            Path.cwd() / path,
+            self.storage.workspace_root / path,
+        ]
+        unique: list[Path] = []
+        seen: set[str] = set()
+        for candidate in candidates:
+            resolved = str(candidate)
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(candidate)
+        return unique
 
     def _require_novel_name(self, novel_name: str | None, user_input: str) -> str:
         value = novel_name or self._extract_novel_name(user_input)
@@ -469,13 +494,12 @@ class PlanAndExecuteNovelAgent:
         match = re.search(r"《([^》]+)》", text)
         return match.group(1).strip() if match else None
 
-    @staticmethod
-    def _extract_outline_file(text: str) -> str | None:
-        candidates = re.findall(r"([A-Za-z]:\\[^\s]+|[^\s]+(?:\.txt|\.md))", text)
+    def _extract_outline_file(self, text: str) -> str | None:
+        candidates = re.findall(r"([A-Za-z]:\\[^\s]+|\"[^\"]+\"|'[^']+'|[^\s]+(?:\.txt|\.md))", text)
         for candidate in candidates:
-            path = Path(candidate)
-            if path.exists():
-                return candidate
+            for path in self._candidate_paths(candidate):
+                if path.exists() and path.is_file():
+                    return str(path)
         return None
 
     @staticmethod
@@ -489,10 +513,6 @@ class PlanAndExecuteNovelAgent:
             return None
         index = _chinese_numeral_to_int(chinese.group(1))
         return f"ch{index:03d}" if index > 0 else None
-
-    @staticmethod
-    def _humanize_chapter_id(chapter_id: str) -> str:
-        return chapter_id if chapter_id.startswith("第") else chapter_id
 
 
 def _chinese_numeral_to_int(raw: str) -> int:
