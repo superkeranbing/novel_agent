@@ -8,6 +8,8 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
+from novel_agent.schemas import AgentSessionState
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -35,6 +37,13 @@ class NovelStorage:
 
     def exists(self, novel_name: str) -> bool:
         return self.novel_dir(novel_name).exists()
+
+    def list_novels(self) -> list[str]:
+        novels: list[str] = []
+        for path in self.workspace_root.iterdir():
+            if path.is_dir() and (path / "meta.json").exists():
+                novels.append(path.name)
+        return sorted(novels)
 
     def init_novel(self, novel_name: str) -> Path:
         novel_dir = self.novel_dir(novel_name)
@@ -70,6 +79,12 @@ class NovelStorage:
     def worldview_path(self, novel_name: str) -> Path:
         return self.novel_dir(novel_name) / "memory" / "worldview.md"
 
+    def outline_path(self, novel_name: str, chapter_id: str) -> Path:
+        return self.novel_dir(novel_name) / "outlines" / f"{chapter_id}.txt"
+
+    def chapter_path(self, novel_name: str, chapter_id: str) -> Path:
+        return self.novel_dir(novel_name) / "chapters" / f"{chapter_id}.md"
+
     def load_worldview_markdown(self, novel_name: str) -> str:
         return self.worldview_path(novel_name).read_text(encoding="utf-8")
 
@@ -79,14 +94,20 @@ class NovelStorage:
         return path
 
     def save_outline(self, novel_name: str, chapter_id: str, outline: str) -> Path:
-        path = self.novel_dir(novel_name) / "outlines" / f"{chapter_id}.txt"
+        path = self.outline_path(novel_name, chapter_id)
         path.write_text(outline, encoding="utf-8")
         return path
 
     def save_chapter_content(self, novel_name: str, chapter_id: str, content: str) -> Path:
-        path = self.novel_dir(novel_name) / "chapters" / f"{chapter_id}.md"
+        path = self.chapter_path(novel_name, chapter_id)
         path.write_text(content, encoding="utf-8")
         return path
+
+    def load_outline(self, novel_name: str, chapter_id: str) -> str:
+        return self.outline_path(novel_name, chapter_id).read_text(encoding="utf-8")
+
+    def load_chapter_content(self, novel_name: str, chapter_id: str) -> str:
+        return self.chapter_path(novel_name, chapter_id).read_text(encoding="utf-8")
 
     def list_existing_chapters(self, novel_name: str) -> list[Path]:
         chapters_dir = self.novel_dir(novel_name) / "chapters"
@@ -130,6 +151,31 @@ class NovelStorage:
         self._write_json(
             self.novel_dir(novel_name) / "memory" / "vector_manifest.json",
             manifest,
+        )
+
+    def next_chapter_id(self, novel_name: str) -> str:
+        indices: list[int] = []
+        for path in [*self.list_existing_outlines(novel_name), *self.list_existing_chapters(novel_name)]:
+            match = re.search(r"(\d+)", path.stem)
+            if match:
+                indices.append(int(match.group(1)))
+        next_index = (max(indices) + 1) if indices else 1
+        return f"ch{next_index:03d}"
+
+    def session_state_path(self) -> Path:
+        return self.workspace_root / ".agent_session.json"
+
+    def load_session_state(self) -> AgentSessionState:
+        path = self.session_state_path()
+        if not path.exists():
+            return AgentSessionState()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return AgentSessionState.model_validate(data)
+
+    def save_session_state(self, state: AgentSessionState) -> None:
+        self._write_json(
+            self.session_state_path(),
+            state.model_dump(),
         )
 
     def _load_model(self, path: Path, model_type: type[T]) -> T:

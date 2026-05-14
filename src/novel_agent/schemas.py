@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List
+from typing import List, Literal
 
 from pydantic import BaseModel, Field
 
@@ -74,3 +74,48 @@ class RetrievedContext:
     related_outline_chunks: str
     related_chapter_chunks: str
     retrieval_plan: RetrievalPlan
+
+
+class PendingChapterReview(BaseModel):
+    novel_name: str = Field(description="当前待确认章节所属小说")
+    chapter_id: str = Field(description="待确认章节ID")
+    outline: str = Field(description="生成该章节时使用的大纲")
+
+
+class AgentSessionState(BaseModel):
+    active_novel: str | None = Field(default=None, description="当前正在编写的小说名")
+    pending_review: PendingChapterReview | None = Field(
+        default=None,
+        description="当前等待用户确认是否重生成的章节",
+    )
+
+
+class AgentAction(BaseModel):
+    kind: Literal[
+        "create_novel",
+        "switch_novel",
+        "generate_chapter",
+        "regenerate_chapter",
+        "approve_chapter",
+        "revise_chapter",
+        "show_status",
+        "unknown",
+    ] = Field(description="执行动作类型")
+    novel_name: str | None = Field(default=None, description="目标小说名")
+    chapter_id: str | None = Field(default=None, description="目标章节ID")
+    outline: str | None = Field(default=None, description="提取到的章节大纲正文")
+    outline_file: str | None = Field(default=None, description="用户提供的大纲文件路径")
+    user_requirements: str | None = Field(default=None, description="额外修改要求")
+    create_if_missing: bool = Field(default=False, description="切换时若小说不存在是否自动创建")
+
+
+class AgentPlan(BaseModel):
+    rationale: str = Field(description="本次决策的简要原因")
+    steps: List[str] = Field(default_factory=list, description="执行计划步骤")
+    action: AgentAction = Field(description="最终要执行的动作")
+
+
+class AgentExecutionResult(BaseModel):
+    message: str = Field(description="面向用户的结果描述")
+    session: AgentSessionState = Field(description="更新后的会话状态")
+    plan: AgentPlan = Field(description="本次规划结果")

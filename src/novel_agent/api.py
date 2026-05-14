@@ -3,10 +3,9 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from novel_agent.chains import NovelChains
 from novel_agent.config import get_default_model, get_workspace_root
 from novel_agent.memory import LongTermMemoryManager
-from novel_agent.service import NovelAgentService
+from novel_agent.service import NovelAgentService, PlanAndExecuteNovelAgent
 from novel_agent.storage import NovelStorage
 
 
@@ -20,6 +19,10 @@ class ChapterOutlineRequest(BaseModel):
     outline: str = Field(description="章节大纲原文")
 
 
+class AgentTextRequest(BaseModel):
+    message: str = Field(description="用户输入的自然语言消息")
+
+
 def build_init_service() -> NovelAgentService:
     storage = NovelStorage(get_workspace_root())
     memory_manager = LongTermMemoryManager(storage=storage, embeddings=None)
@@ -27,6 +30,7 @@ def build_init_service() -> NovelAgentService:
 
 
 def build_full_service() -> NovelAgentService:
+    from novel_agent.chains import NovelChains
     from novel_agent.embeddings import build_embeddings
 
     storage = NovelStorage(get_workspace_root())
@@ -36,9 +40,14 @@ def build_full_service() -> NovelAgentService:
     return NovelAgentService(storage=storage, memory_manager=memory_manager, chains=chains)
 
 
+def build_agent() -> PlanAndExecuteNovelAgent:
+    service = build_full_service()
+    return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service)
+
+
 app = FastAPI(
     title="Novel Agent API",
-    version="0.1.0",
+    version="0.2.0",
     description="LangChain + Milvus 小说生成 Agent",
 )
 
@@ -54,6 +63,7 @@ def health() -> dict[str, object]:
             "workspace_root": str(get_workspace_root()),
             "milvus": memory_manager.check_connection(probe_name),
             "model": get_default_model(),
+            "session_state_path": str(storage.session_state_path()),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -90,5 +100,15 @@ def write_chapter(request: ChapterOutlineRequest) -> dict[str, object]:
             chapter_id=request.chapter_id,
             outline=request.outline,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/agent/execute")
+def execute_agent(request: AgentTextRequest) -> dict[str, object]:
+    try:
+        agent = build_agent()
+        result = agent.handle_user_input(request.message)
+        return result.model_dump()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
