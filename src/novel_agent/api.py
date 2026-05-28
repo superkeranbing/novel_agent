@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from novel_agent.config import get_default_model, get_workspace_root
+from novel_agent.runtime import get_runtime
 from novel_agent.service import NovelAgentService, PlanAndExecuteNovelAgent
 from novel_agent.storage import NovelStorage
 
@@ -32,11 +33,6 @@ class AgentTextRequest(BaseModel):
 def _sse_event(event: str, data: object) -> str:
     payload = json.dumps(data, ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
-
-
-def _iter_text_chunks(text: str, chunk_size: int = 80) -> Iterator[str]:
-    for start in range(0, len(text), chunk_size):
-        yield text[start : start + chunk_size]
 
 
 def build_init_service() -> NovelAgentService:
@@ -84,17 +80,14 @@ def root() -> RedirectResponse:
 @app.get("/health")
 def health() -> dict[str, object]:
     try:
-        from novel_agent.memory import LongTermMemoryManager
-
-        storage = NovelStorage(get_workspace_root())
-        memory_manager = LongTermMemoryManager(storage=storage, embeddings=None)
+        runtime = get_runtime()
         probe_name = "__healthcheck__"
         return {
             "status": "ok",
             "workspace_root": str(get_workspace_root()),
-            "milvus": memory_manager.check_connection(probe_name),
+            "milvus": runtime.workflow.memory_manager.check_connection(probe_name),
             "model": get_default_model(),
-            "session_state_path": str(storage.session_state_path()),
+            "session_state_path": str(runtime.storage.session_state_path()),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -103,8 +96,8 @@ def health() -> dict[str, object]:
 @app.post("/novels/init")
 def init_novel(request: InitNovelRequest) -> dict[str, object]:
     try:
-        service = build_init_service()
-        return service.init_novel(request.novel_name)
+        runtime = get_runtime()
+        return runtime.workflow.init_novel(request.novel_name)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -112,8 +105,8 @@ def init_novel(request: InitNovelRequest) -> dict[str, object]:
 @app.post("/novels/ingest-outline")
 def ingest_outline(request: ChapterOutlineRequest) -> dict[str, object]:
     try:
-        service = build_full_service()
-        return service.ingest_outline(
+        runtime = get_runtime()
+        return runtime.workflow.ingest_outline(
             novel_name=request.novel_name,
             chapter_id=request.chapter_id,
             outline=request.outline,
@@ -125,8 +118,8 @@ def ingest_outline(request: ChapterOutlineRequest) -> dict[str, object]:
 @app.post("/novels/write-chapter")
 def write_chapter(request: ChapterOutlineRequest) -> dict[str, object]:
     try:
-        service = build_full_service()
-        return service.write_chapter(
+        runtime = get_runtime()
+        return runtime.workflow.write_chapter(
             novel_name=request.novel_name,
             chapter_id=request.chapter_id,
             outline=request.outline,
@@ -138,8 +131,7 @@ def write_chapter(request: ChapterOutlineRequest) -> dict[str, object]:
 @app.post("/agent/execute")
 def execute_agent(request: AgentTextRequest) -> dict[str, object]:
     try:
-        agent = build_agent(session_id=request.session_id)
-        result = agent.handle_user_input(request.message)
+        result = get_runtime().execute(request.message, request.session_id)
         return result.model_dump()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -149,18 +141,8 @@ def execute_agent(request: AgentTextRequest) -> dict[str, object]:
 def execute_agent_stream(request: AgentTextRequest) -> StreamingResponse:
     def event_stream() -> Iterator[str]:
         try:
-            yield _sse_event("status", {"message": "已收到请求，正在处理..."})
-            agent = build_agent(session_id=request.session_id)
-            yield _sse_event("status", {"message": "Agent 正在生成回复..."})
-            result = agent.handle_user_input(request.message)
-            data = result.model_dump()
-
-            for chunk in _iter_text_chunks(result.message):
-                yield _sse_event("chunk", {"text": chunk})
-
-            yield _sse_event("session", data["session"])
-            yield _sse_event("plan", data["plan"])
-            yield _sse_event("done", {"ok": True})
+            for event in get_runtime().stream_execute(request.message, request.session_id):
+                yield _sse_event(event.event, event.data)
         except Exception as exc:
             yield _sse_event("error", {"detail": str(exc)})
             yield _sse_event("done", {"ok": False})
