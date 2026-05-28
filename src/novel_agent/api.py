@@ -60,6 +60,30 @@ def build_agent(session_id: str = "default") -> PlanAndExecuteNovelAgent:
     return PlanAndExecuteNovelAgent(storage=service.storage, workflow=service, session_id=session_id)
 
 
+def _execute_agent_request(message: str, session_id: str) -> dict[str, object]:
+    result = get_runtime().execute(message, session_id)
+    return result.model_dump()
+
+
+def _execute_agent_stream_request(message: str, session_id: str) -> StreamingResponse:
+    def event_stream() -> Iterator[str]:
+        try:
+            for event in get_runtime().stream_execute(message, session_id):
+                yield _sse_event(event.event, event.data)
+        except Exception as exc:
+            yield _sse_event("error", {"detail": str(exc)})
+            yield _sse_event("done", {"ok": False})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 app = FastAPI(
     title="Novel Agent API",
     version="0.3.0",
@@ -131,27 +155,24 @@ def write_chapter(request: ChapterOutlineRequest) -> dict[str, object]:
 @app.post("/agent/execute")
 def execute_agent(request: AgentTextRequest) -> dict[str, object]:
     try:
-        result = get_runtime().execute(request.message, request.session_id)
-        return result.model_dump()
+        return _execute_agent_request(request.message, request.session_id)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/agent/execute-stream")
 def execute_agent_stream(request: AgentTextRequest) -> StreamingResponse:
-    def event_stream() -> Iterator[str]:
-        try:
-            for event in get_runtime().stream_execute(request.message, request.session_id):
-                yield _sse_event(event.event, event.data)
-        except Exception as exc:
-            yield _sse_event("error", {"detail": str(exc)})
-            yield _sse_event("done", {"ok": False})
+    return _execute_agent_stream_request(request.message, request.session_id)
 
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+
+@app.post("/agent/chat")
+def chat_agent(request: AgentTextRequest) -> dict[str, object]:
+    try:
+        return _execute_agent_request(request.message, request.session_id)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/agent/chat-stream")
+def chat_agent_stream(request: AgentTextRequest) -> StreamingResponse:
+    return _execute_agent_stream_request(request.message, request.session_id)

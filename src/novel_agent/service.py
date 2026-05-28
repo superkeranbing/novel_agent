@@ -216,6 +216,8 @@ class PlanAndExecuteNovelAgent:
         )
 
         updated_session, message = self._execute_plan(plan, user_input, session)
+        if plan.action.kind == "unknown":
+            message = self._generate_chat_response(user_input, updated_session, message)
         self.storage.save_session_state(updated_session, self.session_id)
         return AgentExecutionResult(message=message, session=updated_session, plan=plan)
 
@@ -321,6 +323,24 @@ class PlanAndExecuteNovelAgent:
             session,
             "我还没能理解这条指令。你可以直接说：新建小说、切换小说、列出小说、输入章节大纲、需要重生成、通过当前章节，或清空会话。",
         )
+
+    def _generate_chat_response(
+        self,
+        user_input: str,
+        session: AgentSessionState,
+        fallback_message: str,
+    ) -> str:
+        chains = self.workflow.chains
+        if chains is not None and hasattr(chains, "respond_to_user"):
+            try:
+                return chains.respond_to_user(
+                    user_input=user_input,
+                    active_novel=session.active_novel,
+                    pending_review_summary=self._pending_summary(session),
+                )
+            except Exception:
+                pass
+        return fallback_message
 
     def _heuristic_plan(self, user_input: str, session: AgentSessionState) -> AgentPlan | None:
         text = user_input.strip()

@@ -5,7 +5,16 @@ import warnings
 from collections import OrderedDict
 from pathlib import Path
 
-from langchain_core.documents import Document
+try:
+    from langchain_core.documents import Document
+    _MEMORY_IMPORT_ERROR: Exception | None = None
+except ModuleNotFoundError as exc:  # pragma: no cover - exercised only in minimal test envs
+    class Document:  # type: ignore[no-redef]
+        def __init__(self, page_content: str, metadata: dict | None = None) -> None:
+            self.page_content = page_content
+            self.metadata = metadata or {}
+
+    _MEMORY_IMPORT_ERROR = exc
 
 from novel_agent.config import (
     get_chapter_retrieval_k,
@@ -25,6 +34,7 @@ class LongTermMemoryManager:
     def __init__(self, storage: NovelStorage, embeddings: object | None):
         self.storage = storage
         self.embeddings = embeddings
+        self._dependency_error = _MEMORY_IMPORT_ERROR
         try:
             from langchain_milvus import Milvus
             from langchain_text_splitters import RecursiveCharacterTextSplitter

@@ -2,9 +2,17 @@ from __future__ import annotations
 
 import httpx
 
-from langchain_core.output_parsers import PydanticOutputParser
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI
+try:
+    from langchain_core.output_parsers import PydanticOutputParser, StrOutputParser
+    from langchain_core.prompts import ChatPromptTemplate
+    from langchain_openai import ChatOpenAI
+    _CHAIN_IMPORT_ERROR: Exception | None = None
+except ModuleNotFoundError as exc:  # pragma: no cover - exercised only in minimal test envs
+    PydanticOutputParser = None  # type: ignore[assignment]
+    StrOutputParser = None  # type: ignore[assignment]
+    ChatPromptTemplate = None  # type: ignore[assignment]
+    ChatOpenAI = None  # type: ignore[assignment]
+    _CHAIN_IMPORT_ERROR = exc
 
 from novel_agent.config import (
     get_api_key,
@@ -22,6 +30,16 @@ from novel_agent.schemas import (
 
 class NovelChains:
     def __init__(self, model_name: str):
+        self._dependency_error = _CHAIN_IMPORT_ERROR
+        if ChatOpenAI is None or PydanticOutputParser is None or StrOutputParser is None or ChatPromptTemplate is None:
+            self.llm = None
+            self.agent_plan_parser = None
+            self.retrieval_plan_parser = None
+            self.chapter_draft_parser = None
+            self.memory_update_parser = None
+            self.text_parser = None
+            return
+
         kwargs = {
             "model": model_name,
             "temperature": get_temperature(),
@@ -41,6 +59,11 @@ class NovelChains:
         self.retrieval_plan_parser = PydanticOutputParser(pydantic_object=RetrievalPlan)
         self.chapter_draft_parser = PydanticOutputParser(pydantic_object=ChapterDraft)
         self.memory_update_parser = PydanticOutputParser(pydantic_object=MemoryUpdate)
+        self.text_parser = StrOutputParser()
+
+    def _ensure_available(self) -> None:
+        if self.llm is None:
+            raise RuntimeError("LangChain dependencies are unavailable") from self._dependency_error
 
     def plan_user_request(
         self,
@@ -48,6 +71,7 @@ class NovelChains:
         active_novel: str | None,
         pending_review_summary: str,
     ) -> AgentPlan:
+        self._ensure_available()
         prompt = ChatPromptTemplate(
             [
                 (
@@ -90,6 +114,45 @@ class NovelChains:
             }
         )
 
+    def respond_to_user(
+        self,
+        user_input: str,
+        active_novel: str | None,
+        pending_review_summary: str,
+    ) -> str:
+        self._ensure_available()
+        prompt = ChatPromptTemplate(
+            [
+                (
+                    "system",
+                    (
+                        "你是一个小说创作助手，要用自然、友好的中文和用户对话。"
+                        "你的目标不是下命令，而是像真人助手一样理解用户、回答问题，并在必要时追问一个最关键的澄清点。"
+                        "如果用户是在闲聊，正常回应即可。"
+                        "如果用户明显想让你执行某个小说任务，但信息不够完整，就简短说明还缺什么信息。"
+                        "如果用户已经在继续当前小说，就优先围绕当前项目给出帮助。"
+                        "请保持回答简洁，避免输出 JSON、步骤列表或内部推理。"
+                    ),
+                ),
+                (
+                    "human",
+                    (
+                        "当前正在编写的小说：{active_novel}\n"
+                        "当前待确认章节：{pending_review_summary}\n\n"
+                        "用户消息：{user_input}"
+                    ),
+                ),
+            ]
+        )
+        chain = prompt | self.llm | self.text_parser
+        return chain.invoke(
+            {
+                "active_novel": active_novel or "无",
+                "pending_review_summary": pending_review_summary or "无",
+                "user_input": user_input,
+            }
+        )
+
     def plan_retrieval(
         self,
         chapter_id: str,
@@ -97,6 +160,7 @@ class NovelChains:
         worldview_markdown: str,
         prior_outline_history: str,
     ) -> RetrievalPlan:
+        self._ensure_available()
         prompt = ChatPromptTemplate(
             [
                 (
@@ -143,6 +207,7 @@ class NovelChains:
         related_chapter_chunks: str,
         writing_focus: str,
     ) -> ChapterDraft:
+        self._ensure_available()
         prompt = ChatPromptTemplate(
             [
                 (
@@ -199,6 +264,7 @@ class NovelChains:
         worldview_markdown: str,
         known_character_cards: str,
     ) -> MemoryUpdate:
+        self._ensure_available()
         prompt = ChatPromptTemplate(
             [
                 (
