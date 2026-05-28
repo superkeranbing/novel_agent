@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from novel_agent.memory import LongTermMemoryManager
 from novel_agent.schemas import (
     AgentExecutionResult,
     AgentPlan,
@@ -11,6 +11,9 @@ from novel_agent.schemas import (
     PendingChapterReview,
 )
 from novel_agent.storage import NovelStorage
+
+if TYPE_CHECKING:
+    from novel_agent.memory import LongTermMemoryManager
 
 
 class NovelAgentService:
@@ -333,14 +336,14 @@ class PlanAndExecuteNovelAgent:
         chapter_id = self._extract_chapter_id(text)
         outline_file = self._extract_outline_file(text)
 
-        if normalized in {"当前状态", "状态", "status", "现在写到哪"}:
+        if normalized in {"当前状态", "状态", "status", "现在写到哪", "现在写到哪里"}:
             return AgentPlan(
                 rationale="用户查询当前状态",
                 steps=["读取当前会话状态"],
                 action={"kind": "show_status"},
             )
 
-        if normalized in {"列出小说", "小说列表", "有哪些小说", "listnovels"}:
+        if normalized in {"列出小说", "小说列表", "有哪些小说", "listnovels", "所有小说"}:
             return AgentPlan(
                 rationale="用户查询已有小说列表",
                 steps=["列出工作区小说项目"],
@@ -354,15 +357,15 @@ class PlanAndExecuteNovelAgent:
                 action={"kind": "reset_session"},
             )
 
-        if re.search(r"(新建|创建).*(小说|作品)", text) and quoted_novel:
+        if re.search(r"(新建|创建|建立).*(小说|作品)", text) and quoted_novel:
             return AgentPlan(
                 rationale="用户明确要求新建小说",
                 steps=["初始化小说项目", "切换当前小说"],
                 action={"kind": "create_novel", "novel_name": quoted_novel},
             )
 
-        if re.search(r"(切换到|切换至|继续写|打开).*(小说|作品)?", text) and quoted_novel:
-            create_if_missing = bool(re.search(r"新建", text))
+        if re.search(r"(切换到|切换至|切换|继续写|打开).*(小说|作品)?", text) and quoted_novel:
+            create_if_missing = bool(re.search(r"(新建|创建|建立)", text))
             return AgentPlan(
                 rationale="用户要求切换小说",
                 steps=["检查目标小说是否存在", "必要时创建并切换"],
@@ -375,12 +378,14 @@ class PlanAndExecuteNovelAgent:
 
         if session.pending_review is not None and normalized in {
             "需要",
+            "要",
             "重写",
             "重新生成",
             "再来一版",
             "换一版",
-            "要",
             "重新来",
+            "需要重写",
+            "需要重新生成",
         }:
             return AgentPlan(
                 rationale="用户要求重生成待确认章节",
@@ -390,11 +395,12 @@ class PlanAndExecuteNovelAgent:
 
         if session.pending_review is not None and normalized in {
             "不需要",
+            "不需要了",
+            "不用",
             "不用了",
             "通过",
             "就这样",
             "可以了",
-            "不用",
             "ok",
             "okay",
             "好的",
@@ -405,7 +411,7 @@ class PlanAndExecuteNovelAgent:
                 action={"kind": "approve_chapter"},
             )
 
-        if re.search(r"(修改|重写).*(第.+章|ch\d+)", text):
+        if re.search(r"(修改|重写|重生成|重新生成).*(第[一二三四五六七八九十百零〇两\d]+章|ch\d+)", text, re.IGNORECASE):
             outline = None if outline_file else text
             return AgentPlan(
                 rationale="用户明确要求修改已有章节",
@@ -507,9 +513,14 @@ class PlanAndExecuteNovelAgent:
     def _extract_chapter_id(text: str) -> str | None:
         explicit = re.search(r"\b(ch\d{1,4})\b", text, flags=re.IGNORECASE)
         if explicit:
-            return explicit.group(1).lower()
+            number = int(explicit.group(1)[2:])
+            return f"ch{number:03d}"
 
-        chinese = re.search(r"第([一二三四五六七八九十百零〇两\d]+)章", text)
+        arabic = re.search(r"第\s*(\d+)\s*章", text)
+        if arabic:
+            return f"ch{int(arabic.group(1)):03d}"
+
+        chinese = re.search(r"第\s*([一二三四五六七八九十百零〇两]+)\s*章", text)
         if not chinese:
             return None
         index = _chinese_numeral_to_int(chinese.group(1))
@@ -517,6 +528,7 @@ class PlanAndExecuteNovelAgent:
 
 
 def _chinese_numeral_to_int(raw: str) -> int:
+    raw = raw.strip()
     if raw.isdigit():
         return int(raw)
 
@@ -536,14 +548,16 @@ def _chinese_numeral_to_int(raw: str) -> int:
     }
     units = {"十": 10, "百": 100, "千": 1000}
     total = 0
-    current = 0
+    section = 0
+    number = 0
     for char in raw:
         if char in digits:
-            current = digits[char]
+            number = digits[char]
         elif char in units:
             unit = units[char]
-            if current == 0:
-                current = 1
-            total += current * unit
-            current = 0
-    return total + current
+            section += (number or 1) * unit
+            number = 0
+        else:
+            return 0
+    total += section + number
+    return total

@@ -78,7 +78,7 @@ class RetrievedContext:
 
 class PendingChapterReview(BaseModel):
     novel_name: str = Field(description="当前待确认章节所属小说")
-    chapter_id: str = Field(description="待确认章节ID")
+    chapter_id: str = Field(description="待确认章节 ID")
     outline: str = Field(description="生成该章节时使用的大纲")
 
 
@@ -104,7 +104,7 @@ class AgentAction(BaseModel):
         "unknown",
     ] = Field(description="执行动作类型")
     novel_name: str | None = Field(default=None, description="目标小说名")
-    chapter_id: str | None = Field(default=None, description="目标章节ID")
+    chapter_id: str | None = Field(default=None, description="目标章节 ID")
     outline: str | None = Field(default=None, description="提取到的章节大纲正文")
     outline_file: str | None = Field(default=None, description="用户提供的大纲文件路径")
     user_requirements: str | None = Field(default=None, description="额外修改要求")

@@ -39,7 +39,7 @@ class LongTermMemoryManager:
         self._splitter = RecursiveCharacterTextSplitter(
             chunk_size=get_chunk_size(),
             chunk_overlap=get_chunk_overlap(),
-            separators=["\n\n", "\n", "。", "！", "？", "；", "，", " ", ""],
+            separators=["\n\n", "\n", "。", "；", "，", "、", " ", ""],
         )
 
     def init_project(self, novel_name: str) -> dict[str, str]:
@@ -301,7 +301,7 @@ class LongTermMemoryManager:
         else:
             if os.name == "nt":
                 raise RuntimeError(
-                    "当前运行环境是 Windows。Milvus Lite 本地文件模式不支持 Windows，"
+                    "当前运行环境是 Windows，Milvus Lite 本地文件模式不支持 Windows；"
                     "请在 `novel_agent.local.toml` 中配置可访问的 Milvus 服务地址，例如 `http://localhost:19530`。"
                 )
             uri = str(self.storage.rag_db_path(novel_name))

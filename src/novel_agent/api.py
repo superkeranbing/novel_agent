@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Iterator
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from novel_agent.config import get_default_model, get_workspace_root
-from novel_agent.memory import LongTermMemoryManager
 from novel_agent.service import NovelAgentService, PlanAndExecuteNovelAgent
 from novel_agent.storage import NovelStorage
 
@@ -28,7 +29,19 @@ class AgentTextRequest(BaseModel):
     session_id: str = Field(default="default", description="会话 ID，用于多用户状态隔离")
 
 
+def _sse_event(event: str, data: object) -> str:
+    payload = json.dumps(data, ensure_ascii=False)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _iter_text_chunks(text: str, chunk_size: int = 80) -> Iterator[str]:
+    for start in range(0, len(text), chunk_size):
+        yield text[start : start + chunk_size]
+
+
 def build_init_service() -> NovelAgentService:
+    from novel_agent.memory import LongTermMemoryManager
+
     storage = NovelStorage(get_workspace_root())
     memory_manager = LongTermMemoryManager(storage=storage, embeddings=None)
     return NovelAgentService(storage=storage, memory_manager=memory_manager)
@@ -37,6 +50,7 @@ def build_init_service() -> NovelAgentService:
 def build_full_service() -> NovelAgentService:
     from novel_agent.chains import NovelChains
     from novel_agent.embeddings import build_embeddings
+    from novel_agent.memory import LongTermMemoryManager
 
     storage = NovelStorage(get_workspace_root())
     embeddings = build_embeddings()
@@ -56,7 +70,7 @@ app = FastAPI(
     description="LangChain + Milvus 小说生成 Agent",
 )
 
-# 挂载静态文件（前端页面）
+# 挂载静态文件（前端页面）。
 _static_dir = Path(__file__).resolve().parent.parent.parent / "static"
 if _static_dir.is_dir():
     app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
@@ -70,6 +84,8 @@ def root() -> RedirectResponse:
 @app.get("/health")
 def health() -> dict[str, object]:
     try:
+        from novel_agent.memory import LongTermMemoryManager
+
         storage = NovelStorage(get_workspace_root())
         memory_manager = LongTermMemoryManager(storage=storage, embeddings=None)
         probe_name = "__healthcheck__"
@@ -127,3 +143,33 @@ def execute_agent(request: AgentTextRequest) -> dict[str, object]:
         return result.model_dump()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/agent/execute-stream")
+def execute_agent_stream(request: AgentTextRequest) -> StreamingResponse:
+    def event_stream() -> Iterator[str]:
+        try:
+            yield _sse_event("status", {"message": "已收到请求，正在处理..."})
+            agent = build_agent(session_id=request.session_id)
+            yield _sse_event("status", {"message": "Agent 正在生成回复..."})
+            result = agent.handle_user_input(request.message)
+            data = result.model_dump()
+
+            for chunk in _iter_text_chunks(result.message):
+                yield _sse_event("chunk", {"text": chunk})
+
+            yield _sse_event("session", data["session"])
+            yield _sse_event("plan", data["plan"])
+            yield _sse_event("done", {"ok": True})
+        except Exception as exc:
+            yield _sse_event("error", {"detail": str(exc)})
+            yield _sse_event("done", {"ok": False})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

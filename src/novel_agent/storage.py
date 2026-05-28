@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import hashlib
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -51,9 +51,8 @@ class NovelStorage:
         chapters_dir = novel_dir / "chapters"
         outlines_dir = novel_dir / "outlines"
         rag_dir = novel_dir / "rag"
-        for path in (novel_dir, memory_dir, chapters_dir, outlines_dir):
+        for path in (novel_dir, memory_dir, chapters_dir, outlines_dir, rag_dir):
             path.mkdir(parents=True, exist_ok=True)
-        rag_dir.mkdir(parents=True, exist_ok=True)
 
         worldview_path = memory_dir / "worldview.md"
         if not worldview_path.exists():

@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 
 from novel_agent.config import get_default_model, get_workspace_root
-from novel_agent.memory import LongTermMemoryManager
 from novel_agent.service import NovelAgentService, PlanAndExecuteNovelAgent
 from novel_agent.storage import NovelStorage
 
 
 def build_init_service() -> NovelAgentService:
+    from novel_agent.memory import LongTermMemoryManager
+
     storage = NovelStorage(get_workspace_root())
     memory_manager = LongTermMemoryManager(storage=storage, embeddings=None)
     return NovelAgentService(storage=storage, memory_manager=memory_manager)
@@ -19,6 +20,7 @@ def build_init_service() -> NovelAgentService:
 def build_full_service() -> NovelAgentService:
     from novel_agent.chains import NovelChains
     from novel_agent.embeddings import build_embeddings
+    from novel_agent.memory import LongTermMemoryManager
 
     storage = NovelStorage(get_workspace_root())
     embeddings = build_embeddings()
