@@ -9,6 +9,8 @@
 3. **智能上下文召回**：生成章节前，自动召回相关人物设定、历史大纲与历史正文片段。
 4. **记忆自更新**：章节生成后，自动更新世界观与人物状态，并回写到长期记忆。
 5. **Plan & Execute 对话 Agent**：支持自然语言交互，自动识别“新建/切换小说、生成/修改/重生成章节”等意图。
+6. **流式响应**：FastAPI 提供 SSE 流式接口，前端可实时看到处理进度与回复内容。
+7. **运行时单例**：Embedding、LLM Client、Milvus Manager 等重资源进程级复用，避免每次请求重复初始化。
 
 ---
 
@@ -25,6 +27,8 @@
 - [生成章节时的数据流](#生成章节时的数据流)
 - [配置说明](#配置说明)
 - [Milvus 兼容性注意](#milvus-兼容性注意)
+- [测试](#测试)
+- [开发与扩展](#开发与扩展)
 
 ---
 
@@ -33,7 +37,17 @@
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │                      用户交互层                              │
-│  CLI (novel-agent)  │  FastAPI (/novels/*)  │  对话 Agent   │
+│  CLI (novel-agent)  │  FastAPI (/novels/*, /agent/*)  │  Web 前端  │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+┌────────────────────────▼────────────────────────────────────┐
+│                    应用运行时 (runtime.py)                    │
+│  AppRuntime (单例)                                          │
+│    ├─ storage: NovelStorage                                 │
+│    ├─ embeddings                                            │
+│    ├─ memory_manager: LongTermMemoryManager                 │
+│    ├─ chains: NovelChains                                   │
+│    └─ workflow: NovelAgentService                           │
 └────────────────────────┬────────────────────────────────────┘
                          │
 ┌────────────────────────▼────────────────────────────────────┐
@@ -67,6 +81,8 @@
 └─────────────────────────────────────────────────────────────┘
 ```
 
+> **运行时单例**：`AppRuntime` 通过 `get_runtime()`（`@lru_cache`）在进程生命周期内只创建一次，重资源（Embedding、LLM、Milvus）不再随请求反复初始化。
+
 ---
 
 ## 技术栈
@@ -86,18 +102,40 @@
 ## 项目目录结构
 
 ```text
-workspace/
+src/novel_agent/          # 主包源码
+  __init__.py             # 常用组件导出
+  api.py                  # FastAPI 服务入口与路由
+  chains.py               # LangChain Prompt + LLM 调用链
+  cli.py                  # 命令行入口
+  config.py               # TOML 配置读取与环境变量解析
+  embeddings.py           # Embedding 模型工厂
+  memory.py               # 长期记忆管理器（Milvus + 文件读写）
+  runtime.py              # 应用运行时单例（AppRuntime）
+  schemas.py              # Pydantic 模型与数据结构
+  service.py              # 业务编排层
+  storage.py              # 本地文件系统抽象
+
+tests/                    # 自动化测试（pytest）
+  conftest.py
+  test_api_stream.py
+  test_runtime.py
+  test_storage_and_agent.py
+
+workspace/                # 小说项目工作区（每本小说一个子目录）
   <小说名>/
     meta.json
     memory/
-      worldview.md           # 世界观 Markdown（人工可编辑）
-      vector_manifest.json   # 向量记录 ID 映射（用于更新/替换）
+      worldview.md
+      vector_manifest.json
     outlines/
-      ch001.txt              # 原始章节大纲
+      ch001.txt
     chapters/
-      ch001.md               # 生成的章节正文
+      ch001.md
     rag/
-      milvus.db              # Milvus Lite 本地数据库（非 Windows）
+      milvus.db           # Milvus Lite 本地数据库（非 Windows）
+
+static/
+  index.html              # 前端对话页面
 ```
 
 ---
@@ -154,7 +192,7 @@ outline_retrieval_k = 4
 chapter_retrieval_k = 6
 
 [workspace]
-root = "D:\\code\\novel_agent\\workspace"
+root = "workspace"
 ```
 
 > **Embedding 说明**：DeepSeek 目前未公开 Embedding 接口，默认使用 HuggingFace 本地模型 `all-MiniLM-L6-v2`（输出维度 384），首次使用会自动下载模型文件。
@@ -225,19 +263,30 @@ uvicorn novel_agent.api:app --reload --app-dir src
 | POST | `/novels/init` | 初始化小说 |
 | POST | `/novels/ingest-outline` | 存储章节大纲 |
 | POST | `/novels/write-chapter` | 生成章节 |
-| POST | `/agent/execute` | 自然语言对话 Agent |
+| POST | `/agent/execute` | 自然语言对话 Agent（JSON 返回） |
+| POST | `/agent/execute-stream` | 自然语言对话 Agent（SSE 流式） |
 
 示例：
 
 ```bash
+# 初始化小说
 curl -X POST "http://127.0.0.1:8000/novels/init" \
   -H "Content-Type: application/json" \
   -d '{"novel_name":"天幕之城"}'
 
+# 生成章节
 curl -X POST "http://127.0.0.1:8000/novels/write-chapter" \
   -H "Content-Type: application/json" \
   -d '{"novel_name":"天幕之城","chapter_id":"ch001","outline":"主角初到天幕之城，结识女主，并发现城市夜晚会停止时间。"}'
+
+# 对话 Agent（流式）
+curl -X POST "http://127.0.0.1:8000/agent/execute-stream" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"message":"新建小说《天幕之城》","session_id":"default"}'
 ```
+
+启动服务后，打开 `http://127.0.0.1:8000/` 可直接使用前端对话页面。
 
 ---
 
@@ -272,9 +321,11 @@ curl -X POST "http://127.0.0.1:8000/novels/write-chapter" \
 | `model.base_url` | LLM API Base URL | — |
 | `model.api_key` | LLM API Key | — |
 | `model.temperature` | 采样温度 | `0.7` |
+| `model.disable_env_proxy` | 禁用环境代理 | `true` |
 | `embedding.provider` | Embedding 提供商 | `huggingface` |
 | `embedding.model` | Embedding 模型名 | `sentence-transformers/all-MiniLM-L6-v2` |
 | `embedding.dimension` | 向量维度 | `384` |
+| `embedding.disable_env_proxy` | 禁用环境代理 | `true` |
 | `milvus.uri` | Milvus 服务地址 | — |
 | `rag.chunk_size` | 分块大小 | `900` |
 | `rag.chunk_overlap` | 分块重叠 | `150` |
@@ -293,9 +344,26 @@ curl -X POST "http://127.0.0.1:8000/novels/write-chapter" \
 
 ---
 
+## 测试
+
+项目已接入 `pytest`，测试覆盖存储、Agent 意图识别、API SSE 与运行时单例等关键路径，且不依赖真实 LLM / Milvus。
+
+```bash
+conda activate agent
+pytest tests -v
+```
+
+| 测试文件 | 说明 |
+|----------|------|
+| `test_storage_and_agent.py` | 存储 IO、会话状态、Agent 启发式意图识别 |
+| `test_api_stream.py` | SSE 事件序列、API 流式响应 |
+| `test_runtime.py` | `AppRuntime` 代理行为、`get_runtime()` 缓存复用 |
+
+---
+
 ## 开发与扩展
 
 - **新增写作风格/提示词**：修改 `chains.py` 中的 PromptTemplate。
 - **调整 RAG 策略**：修改 `memory.py` 中的 `_retrieve_similar_chunks` 或 `build_retrieved_context`。
 - **修改目录结构**：修改 `storage.py` 中的 `NovelStorage`。
-- **添加测试**：项目目前暂无自动化测试，建议使用 `pytest` + `tmp_path` 对 `storage.py` 和 `config.py` 做单元测试，使用 `unittest.mock` Mock LLM 与 Milvus 对 `service.py` 做流程断言。
+- **调整运行时生命周期**：修改 `runtime.py` 中的 `AppRuntime` 或 `get_runtime()`。

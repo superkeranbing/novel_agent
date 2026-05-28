@@ -22,4 +22,4 @@ outline_retrieval_k = 4
 chapter_retrieval_k = 6
 
 [workspace]
-root = "D:\\code\\novel_agent\\workspace"
+root = "workspace"

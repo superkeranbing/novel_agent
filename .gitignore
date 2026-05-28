@@ -5,5 +5,4 @@ __pycache__/
 workspace/
 novel_agent.local.toml
 *.pyc
-tests/
 
